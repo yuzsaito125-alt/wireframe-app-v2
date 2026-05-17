@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>ワイヤーフレーム アニメ v2</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a1a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: sans-serif;
+      overflow-x: hidden;
+    }
+    h1 {
+      color: #7af;
+      font-size: 1rem;
+      letter-spacing: 0.2em;
+      margin-bottom: 12px;
+      text-transform: uppercase;
+      opacity: 0.7;
+      position: relative;
+      z-index: 10;
+    }
+    .canvas-wrap { position: relative; max-width: 100%; }
+    #video {
+      position: absolute; top: 0; left: 0;
+      width: 100%; height: 100%;
+      object-fit: cover; border-radius: 12px; display: none;
+    }
+    canvas {
+      border: 1px solid #1a2a4a;
+      border-radius: 12px;
+      background: #050510;
+      max-width: 100%;
+      touch-action: none;
+      display: block;
+      position: relative;
+      z-index: 2;
+    }
+    canvas.ar-mode { background: transparent; }
+    .controls {
+      margin-top: 12px;
+      display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+      position: relative; z-index: 10;
+    }
+    button {
+      background: transparent;
+      border: 1px solid #7af;
+      color: #7af;
+      padding: 7px 16px;
+      border-radius: 20px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      letter-spacing: 0.05em;
+      transition: background 0.2s;
+    }
+    button:hover { background: #1a3a6a; }
+    button.active { background: #1a3a6a; }
+    button.mute-btn {
+      border-color: #a8d8a8; color: #a8d8a8;
+      padding: 7px 12px; font-size: 1rem;
+    }
+    button.mute-btn.muted { border-color: #f88; color: #f88; }
+    .qr-panel {
+      display: none; margin-top: 12px; text-align: center;
+      position: relative; z-index: 10;
+    }
+    .qr-panel p { color: #7af; font-size: 0.75rem; letter-spacing: 0.1em; margin-bottom: 8px; }
+    .qr-panel img { width: 180px; height: 180px; border-radius: 8px; border: 1px solid #1a2a4a; }
+    #startOverlay {
+      position: fixed; inset: 0;
+      background: rgba(5,5,16,0.92);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      z-index: 9999; cursor: pointer;
+    }
+    #startOverlay .start-btn {
+      border: 2px solid #7af; color: #7af;
+      font-size: 1.3rem; padding: 18px 40px;
+      border-radius: 40px; letter-spacing: 0.15em;
+      animation: pulse 1.5s infinite;
+    }
+    #startOverlay p { color: #4a7aaa; font-size: 0.8rem; margin-top: 16px; letter-spacing: 0.1em; }
+    @keyframes pulse {
+      0%,100% { box-shadow: 0 0 0 0 rgba(119,170,255,0.4); }
+      50%      { box-shadow: 0 0 0 12px rgba(119,170,255,0); }
+    }
+  </style>
+</head>
+<body>
+  <div id="startOverlay" onclick="startApp()">
+    <div class="start-btn">▶ タップして開始</div>
+    <p>音声・アニメーションが起動します</p>
+  </div>
+  <h1>Wireframe Animation v2</h1>
+  <div class="canvas-wrap" id="canvasWrap">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="c"></canvas>
+  </div>
+  <div class="controls" id="controls">
+    <button id="btnBird"  onclick="setScene('bird')">🐦 鳥さん</button>
+    <button id="btnBird2" onclick="setScene('bird2')">🐦 鳥さん２</button>
+    <button id="btnCar"   onclick="setScene('car')">🚗 クルマ１</button>
+    <button id="btnCar2"  onclick="setScene('car2')">📷 クルマ２</button>
+    <button id="btnMute"  class="mute-btn" onclick="toggleMute()">🔊</button>
+    <button onclick="toggleAR()" id="btnAR">📷 AR</button>
+    <button onclick="toggleQR()">📱 QR</button>
+  </div>
+  <div class="qr-panel" id="qrPanel">
+    <p>スマホでスキャン → {{ qr_url }}</p>
+    <img src="/qr.png" alt="QR Code" />
+  </div>
+
+  <script>
+  // =============================================
+  //  Canvas & resize
+  // =============================================
+  const canvas = document.getElementById('c');
+  const ctx    = canvas.getContext('2d');
+  let CW = 360, CH = 480;
+
+  function resizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const w   = Math.min(360, window.innerWidth - 24);
+    const h   = Math.round(w * 4 / 3);
+    canvas.style.width  = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width  = w * dpr;
+    canvas.height = h * dpr;
+    ctx.scale(dpr, dpr);
+    CW = w; CH = h;
+  }
+  resizeCanvas();
+  window.addEventListener('resize', resizeCanvas);
+
+  // =============================================
+  //  AR camera
+  // =============================================
+  const video = document.getElementById('video');
+  let arActive = false;
+  async function toggleAR() {
+    if (!arActive) {
+      if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+        alert('📷 カメラ機能はHTTPS接続が必要です。');
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false });
+        video.srcObject = stream;
+        video.style.display = 'block';
+        canvas.classList.add('ar-mode');
+        arActive = true;
+        document.getElementById('btnAR').classList.add('active');
+      } catch(e) { alert('カメラへのアクセスが許可されませんでした。'); }
+    } else {
+      if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop());
+      video.style.display = 'none';
+      canvas.classList.remove('ar-mode');
+      arActive = false;
+      document.getElementById('btnAR').classList.remove('active');
+    }
+  }
+  // =============================================
+  //  Audio
+  // =============================================
+  let audioCtx = null, masterGain = null, muted = false;
+
+  function startApp() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    masterGain = audioCtx.createGain();
+    masterGain.connect(audioCtx.destination);
+    masterGain.gain.value = 1;
+    const buf = audioCtx.createBuffer(1, 1, 22050);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buf; src.connect(audioCtx.destination); src.start(0);
+    document.getElementById('startOverlay').style.display = 'none';
+    audioCtx.resume().then(() => {
+      if (scene === 'bird')  startBirdSong(1);
+      if (scene === 'bird2') startBirdSong(2);
+      if (scene === 'car')   startEngine();
+    });
+  }
+
+  function toggleMute() {
+    muted = !muted;
+    if (masterGain) masterGain.gain.value = muted ? 0 : 1;
+    const btn = document.getElementById('btnMute');
+    btn.textContent = muted ? '🔇' : '🔊';
+    btn.classList.toggle('muted', muted);
+    if (!muted) {
+      if (scene==='bird')  startBirdSong(1);
+      if (scene==='bird2') startBirdSong(2);
+    }
+  }
+
+  function playTone(freq, startDelay, duration, type='sine', vol=0.18) {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const now = audioCtx.currentTime + startDelay;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(masterGain);
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.exponentialRampToValueAtTime(freq*1.5, now+duration*0.5);
+    osc.frequency.exponentialRampToValueAtTime(freq*1.2, now+duration);
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(vol, now+0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, now+duration);
+    osc.start(now); osc.stop(now+duration+0.05);
+  }
+
+  function birdSong() { if(!audioCtx)return; playTone(2800,0,0.18); playTone(3200,0.13,0.16); playTone(2600,0.32,0.18); playTone(3000,0.45,0.16); }
+  function birdSong2() { if(!audioCtx)return; playTone(3400,0,0.12); playTone(2900,0.10,0.14); playTone(3600,0.22,0.10); playTone(3100,0.30,0.18); playTone(2700,0.46,0.20); }
+
+  let birdTimer = null, bird2Timer = null;
+  function startBirdSong(which) {
+    const fn = which===2 ? birdSong2 : birdSong;
+    const ref = which===2 ? 'bird2Timer' : 'birdTimer';
+    if (window[ref]) return; fn();
+    window[ref] = setInterval(() => { const sc = which===2?'bird2':'bird'; if(scene===sc) fn(); else stopBirdSong(which); }, 2400);
+  }
+  function stopBirdSong(which) { const ref = which===2?'bird2Timer':'birdTimer'; clearInterval(window[ref]); window[ref]=null; }
+  // =============================================
+  //  Engine sound
+  // =============================================
+  let engineNodes = null, engineGain = null, engineActive = false;
+  function startEngine() {
+    if (!audioCtx || engineActive) return;
+    engineActive = true;
+    engineGain = audioCtx.createGain();
+    engineGain.connect(masterGain);
+    engineGain.gain.value = 0;
+    const specs = [{type:'sawtooth',freq:82,vol:0.55},{type:'square',freq:164,vol:0.18},{type:'square',freq:246,vol:0.10}];
+    engineNodes = specs.map(sp => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type=sp.type; osc.frequency.value=sp.freq; g.gain.value=sp.vol;
+      osc.connect(g); g.connect(engineGain); osc.start(); return osc;
+    });
+    const now = audioCtx.currentTime;
+    engineGain.gain.setValueAtTime(0, now);
+    engineGain.gain.linearRampToValueAtTime(0.14, now+0.8);
+    [[82,130,95,82],[164,260,190,164],[246,390,285,246]].forEach((fs,i) => {
+      const osc = engineNodes[i];
+      osc.frequency.setValueAtTime(fs[0],now);
+      osc.frequency.linearRampToValueAtTime(fs[1],now+1.5);
+      osc.frequency.linearRampToValueAtTime(fs[2],now+2.5);
+      osc.frequency.linearRampToValueAtTime(fs[3],now+4.5);
+    });
+  }
+  function stopEngine() {
+    if (!engineActive || !engineGain) return;
+    engineGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime+0.5);
+    setTimeout(() => { engineNodes&&engineNodes.forEach(o=>{try{o.stop();}catch(e){}}); engineNodes=null; engineGain=null; engineActive=false; }, 600);
+  }
+
+  // =============================================
+  //  Car2 Sound — スポーツカーエンジン＋スキール音
+  // =============================================
+  let car2EngineNodes = null, car2EngineGain = null, car2Active = false;
+  let car2SquealTimer = null;
+
+  function startCar2Sound() {
+    if (!audioCtx || car2Active) return;
+    car2Active = true;
+
+    // エンジン音（高回転スポーツカー風）
+    car2EngineGain = audioCtx.createGain();
+    car2EngineGain.connect(masterGain);
+    car2EngineGain.gain.value = 0;
+
+    const specs = [
+      { type:'sawtooth', freq:120, vol:0.4 },
+      { type:'square',   freq:240, vol:0.15 },
+      { type:'sawtooth', freq:360, vol:0.08 },
+      { type:'triangle', freq:180, vol:0.12 },
+    ];
+    car2EngineNodes = specs.map(sp => {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = sp.type; osc.frequency.value = sp.freq; g.gain.value = sp.vol;
+      osc.connect(g); g.connect(car2EngineGain); osc.start(); return osc;
+    });
+
+    const now = audioCtx.currentTime;
+    car2EngineGain.gain.setValueAtTime(0, now);
+    car2EngineGain.gain.linearRampToValueAtTime(0.12, now + 0.3);
+
+    // ランダムに回転数を変動させる
+    scheduleCar2RevChange();
+    // ランダムにスキール音を入れる
+    scheduleCar2Squeal();
+  }
+
+  function scheduleCar2RevChange() {
+    if (!car2Active) return;
+    const delay = 800 + Math.random() * 1500;
+    setTimeout(() => {
+      if (!car2Active || !car2EngineNodes) return;
+      const now = audioCtx.currentTime;
+      const revMult = 0.7 + Math.random() * 1.8; // 回転数倍率
+      car2EngineNodes.forEach((osc, i) => {
+        const baseFreqs = [120, 240, 360, 180];
+        const target = baseFreqs[i] * revMult;
+        osc.frequency.linearRampToValueAtTime(target, now + 0.3);
+      });
+      // 回転数に応じて音量も変化
+      const vol = 0.06 + revMult * 0.05;
+      car2EngineGain.gain.linearRampToValueAtTime(Math.min(vol, 0.18), now + 0.3);
+      scheduleCar2RevChange();
+    }, delay);
+  }
+
+  function scheduleCar2Squeal() {
+    if (!car2Active) return;
+    const delay = 1500 + Math.random() * 3000;
+    car2SquealTimer = setTimeout(() => {
+      if (!car2Active || !audioCtx) return;
+      playSqueelSound();
+      scheduleCar2Squeal();
+    }, delay);
+  }
+
+  function playSqueelSound() {
+    if (!audioCtx || audioCtx.state !== 'running') return;
+    const now = audioCtx.currentTime;
+    const duration = 0.3 + Math.random() * 0.5;
+
+    // スキール音 = 高周波ノイズ + フィルター
+    const bufSize = audioCtx.sampleRate * duration;
+    const noiseBuf = audioCtx.createBuffer(1, bufSize, audioCtx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.8;
+    }
+    const noise = audioCtx.createBufferSource();
+    noise.buffer = noiseBuf;
+
+    // バンドパスフィルターで「キーッ」感を出す
+    const filter = audioCtx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 2000 + Math.random() * 2000;
+    filter.Q.value = 8 + Math.random() * 12;
+
+    const squealGain = audioCtx.createGain();
+    squealGain.gain.setValueAtTime(0, now);
+    squealGain.gain.linearRampToValueAtTime(0.08 + Math.random() * 0.06, now + 0.05);
+    squealGain.gain.linearRampToValueAtTime(0.04, now + duration * 0.7);
+    squealGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+    noise.connect(filter);
+    filter.connect(squealGain);
+    squealGain.connect(masterGain);
+    noise.start(now);
+    noise.stop(now + duration + 0.05);
+
+    // 追加：高周波のオシレーターでタイヤの「キュルル」感
+    const osc = audioCtx.createOscillator();
+    const oscGain = audioCtx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(1800 + Math.random() * 1200, now);
+    osc.frequency.linearRampToValueAtTime(1200 + Math.random() * 800, now + duration);
+    oscGain.gain.setValueAtTime(0, now);
+    oscGain.gain.linearRampToValueAtTime(0.03, now + 0.03);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.connect(oscGain); oscGain.connect(masterGain);
+    osc.start(now); osc.stop(now + duration + 0.05);
+  }
+
+  function stopCar2Sound() {
+    if (!car2Active) return;
+    car2Active = false;
+    if (car2SquealTimer) { clearTimeout(car2SquealTimer); car2SquealTimer = null; }
+    if (car2EngineGain) {
+      car2EngineGain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.4);
+      setTimeout(() => {
+        car2EngineNodes && car2EngineNodes.forEach(o => { try { o.stop(); } catch(e){} });
+        car2EngineNodes = null; car2EngineGain = null;
+      }, 500);
+    }
+  }
+
+  // =============================================
+  //  Scene state
+  // =============================================
+  let t = 0, scene = 'bird';
+
+  function setScene(s) {
+    scene = s;
+    document.querySelectorAll('.controls button:not(.mute-btn):not(#btnAR)').forEach(b => b.classList.remove('active'));
+    const btnMap = {bird:'btnBird',bird2:'btnBird2',car:'btnCar',car2:'btnCar2'};
+    if (btnMap[s]) document.getElementById(btnMap[s]).classList.add('active');
+    if (s==='bird')  { startBirdSong(1); stopEngine(); stopCar2Sound(); } else stopBirdSong(1);
+    if (s==='bird2') { startBirdSong(2); stopEngine(); stopCar2Sound(); } else stopBirdSong(2);
+    if (s==='car')   { startEngine(); stopCar2Sound(); } else stopEngine();
+    if (s==='car2')  { stopEngine(); startCar2Flight(); startCar2Sound(); } else stopCar2Sound();
+  }
+  document.getElementById('btnBird').classList.add('active');
+
+  // =============================================
+  //  Drawing helpers
+  // =============================================
+  function line(x1,y1,x2,y2){ ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); }
+  function circle(x,y,r){ ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.stroke(); }
+  function fcircle(x,y,r){ ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill(); }
+  // =============================================
+  //  BIRD 1
+  // =============================================
+  function drawBird(t) {
+    const cx = CW/2+Math.sin(t*0.7)*CW*0.18;
+    const cy = CH/2+Math.sin(t*1.1)*CH*0.12;
+    const flap = Math.sin(t*4)*28;
+    const tilt = Math.sin(t*0.7)*8;
+    ctx.save(); ctx.translate(cx,cy); ctx.rotate(tilt*Math.PI/180);
+    ctx.shadowColor='#7af'; ctx.shadowBlur=10; ctx.strokeStyle='#7af'; ctx.lineWidth=1.5;
+    ctx.save(); ctx.scale(1.6,1); circle(0,0,14); ctx.restore();
+    circle(20,-8,8);
+    line(27,-8,36,-6); line(27,-8,36,-10); line(36,-6,36,-10);
+    ctx.fillStyle='#7af'; fcircle(22,-10,2);
+    line(-22,0,-34,-6); line(-22,0,-34,6); line(-34,-6,-34,6);
+    ctx.beginPath(); ctx.moveTo(-5,-2);
+    ctx.quadraticCurveTo(-10,-flap-20,-30,-flap-10);
+    ctx.quadraticCurveTo(-20,-flap+5,-5,8); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-5,2);
+    ctx.quadraticCurveTo(-10,flap+20,-30,flap+10);
+    ctx.quadraticCurveTo(-20,flap-5,-5,-8); ctx.stroke();
+    const ls=Math.sin(t*4)*4;
+    line(0,12,-4,22+ls); line(-4,22+ls,-10,28+ls); line(-4,22+ls,0,28+ls);
+    line(6,12,10,22-ls); line(10,22-ls,4,28-ls); line(10,22-ls,14,28-ls);
+    const na=0.4+0.6*Math.abs(Math.sin(t*5));
+    ctx.globalAlpha=na; ctx.fillStyle='#adf'; ctx.font='14px sans-serif';
+    ctx.fillText('♪',30,-22); ctx.fillText('♫',44,-32); ctx.globalAlpha=1;
+    ctx.restore();
+    ctx.shadowBlur=4; ctx.strokeStyle='#3a6a9a'; ctx.lineWidth=1;
+    for(let i=0;i<12;i++){ const sx=(i*137+t*8)%CW, sy=(i*97+t*5)%CH; ctx.beginPath(); ctx.arc(sx,sy,1,0,Math.PI*2); ctx.stroke(); }
+  }
+  // =============================================
+  //  BIRD 2 — 青塗りつぶし、ランダム飛行
+  // =============================================
+  const PATTERNS = [
+    { enter:()=>({x:-60,y:CH*0.4}), exit:()=>({x:CW+60,y:CH*0.35}), mid:()=>[{x:CW*0.3,y:CH*0.25},{x:CW*0.6,y:CH*0.55},{x:CW*0.8,y:CH*0.3}] },
+    { enter:()=>({x:CW*0.6,y:-60}), exit:()=>({x:CW*0.3,y:CH+60}), mid:()=>[{x:CW*0.7,y:CH*0.2},{x:CW*0.2,y:CH*0.5},{x:CW*0.5,y:CH*0.75}] },
+    { enter:()=>({x:CW+60,y:-60}), exit:()=>({x:-60,y:CH+60}), mid:()=>[{x:CW*0.75,y:CH*0.15},{x:CW*0.4,y:CH*0.4},{x:CW*0.15,y:CH*0.7}] },
+    { enter:()=>({x:CW*0.4,y:CH+60}), exit:()=>({x:CW*0.7,y:-60}), mid:()=>[{x:CW*0.3,y:CH*0.8},{x:CW*0.6,y:CH*0.5},{x:CW*0.8,y:CH*0.25}] },
+    { enter:()=>({x:-60,y:-60}), exit:()=>({x:CW+60,y:CH+60}), mid:()=>[{x:CW*0.2,y:CH*0.15},{x:CW*0.7,y:CH*0.3},{x:CW*0.5,y:CH*0.65},{x:CW*0.8,y:CH*0.8}] },
+  ];
+  let b2State='idle', b2Path=[], b2u=0, b2Speed=0.004, b2IdleTimer=0, b2Flap=0;
+
+  function startB2Flight() {
+    const pat=PATTERNS[Math.floor(Math.random()*PATTERNS.length)];
+    b2Path=[pat.enter(),...pat.mid(),pat.exit()]; b2u=0; b2Speed=0.003+Math.random()*0.003; b2State='flying'; startBirdSong(2);
+  }
+  function catmullRom(pts,u) {
+    const n=pts.length-1, seg=Math.min(Math.floor(u*n),n-1), t2=u*n-seg;
+    const p0=pts[Math.max(seg-1,0)], p1=pts[seg], p2=pts[Math.min(seg+1,n)], p3=pts[Math.min(seg+2,n)];
+    return {
+      x:0.5*((2*p1.x)+(-p0.x+p2.x)*t2+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t2*t2*t2),
+      y:0.5*((2*p1.y)+(-p0.y+p2.y)*t2+(2*p0.y-5*p1.y+4*p2.y-p3.y)*t2*t2+(-p0.y+3*p1.y-3*p2.y+p3.y)*t2*t2*t2)
+    };
+  }
+  function drawBird2(t) {
+    b2Flap+=0.18;
+    if(b2State==='idle'){ b2IdleTimer++; if(b2IdleTimer>80+Math.random()*60){b2IdleTimer=0;startB2Flight();} return; }
+    b2u+=b2Speed; if(b2u>=1){b2State='idle';b2IdleTimer=0;stopBirdSong(2);return;}
+    const pos=catmullRom(b2Path,b2u), pos2=catmullRom(b2Path,Math.min(b2u+0.01,1));
+    const angle=Math.atan2(pos2.y-pos.y,pos2.x-pos.x);
+    const fade=b2u<0.08?b2u/0.08:b2u>0.92?(1-b2u)/0.08:1;
+    ctx.globalAlpha=fade; ctx.save(); ctx.translate(pos.x,pos.y); ctx.rotate(angle);
+    const flapAng=Math.sin(b2Flap)*0.6, bodyR=18;
+    ctx.shadowColor='#4af'; ctx.shadowBlur=16;
+    ctx.fillStyle='#2266cc'; ctx.beginPath(); ctx.ellipse(0,0,bodyR*1.5,bodyR*0.7,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#1a55bb'; ctx.beginPath(); ctx.arc(bodyR*1.1,-bodyR*0.3,bodyR*0.6,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#ffcc44'; ctx.beginPath(); ctx.moveTo(bodyR*1.65,-bodyR*0.3); ctx.lineTo(bodyR*2.1,-bodyR*0.15); ctx.lineTo(bodyR*1.65,-bodyR*0.05); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(bodyR*1.2,-bodyR*0.45,4,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#111'; ctx.beginPath(); ctx.arc(bodyR*1.25,-bodyR*0.45,2,0,Math.PI*2); ctx.fill();
+    ctx.save(); ctx.rotate(-flapAng); ctx.fillStyle='#3388ee'; ctx.beginPath();
+    ctx.moveTo(0,-4); ctx.quadraticCurveTo(-bodyR*0.5,-bodyR*1.8,-bodyR*2.0,-bodyR*0.8); ctx.quadraticCurveTo(-bodyR*1.2,-bodyR*0.2,0,4); ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.save(); ctx.rotate(flapAng); ctx.fillStyle='#2277dd'; ctx.beginPath();
+    ctx.moveTo(0,4); ctx.quadraticCurveTo(-bodyR*0.5,bodyR*1.8,-bodyR*2.0,bodyR*0.8); ctx.quadraticCurveTo(-bodyR*1.2,bodyR*0.2,0,-4); ctx.closePath(); ctx.fill(); ctx.restore();
+    ctx.fillStyle='#1a55bb'; ctx.beginPath(); ctx.moveTo(-bodyR*1.3,0); ctx.lineTo(-bodyR*2.2,-bodyR*0.5); ctx.lineTo(-bodyR*2.0,0); ctx.lineTo(-bodyR*2.2,bodyR*0.5); ctx.closePath(); ctx.fill();
+    ctx.restore(); ctx.globalAlpha=1;
+    if(b2u>0.05&&b2u<0.95){ const na=0.5+0.5*Math.abs(Math.sin(t*6)); ctx.globalAlpha=na*fade; ctx.fillStyle='#88ccff'; ctx.font='13px sans-serif'; ctx.fillText('♪',pos.x+24,pos.y-24); ctx.globalAlpha=1; }
+  }
+  // =============================================
+  //  CAR 1 — ワイヤーフレーム3Dスポーツカー（奥行き動き）
+  // =============================================
+  // 3Dスポーツカーの頂点定義（ローポリ）
+  const carVerts = [
+    // 下部ボディ（底面）
+    [-1.0, 0.0, -2.2], [1.0, 0.0, -2.2], [1.1, 0.0, 0.0], [1.0, 0.0, 2.0], [-1.0, 0.0, 2.0], [-1.1, 0.0, 0.0],
+    // ボンネット上面
+    [-0.9, 0.35, -1.8], [0.9, 0.35, -1.8], [0.85, 0.4, -0.8], [-0.85, 0.4, -0.8],
+    // ウィンドシールド上端
+    [-0.7, 0.75, -0.2], [0.7, 0.75, -0.2],
+    // ルーフ
+    [-0.65, 0.8, 0.4], [0.65, 0.8, 0.4],
+    // リアウィンドウ下端
+    [-0.7, 0.6, 1.2], [0.7, 0.6, 1.2],
+    // リアエンド上
+    [-0.85, 0.35, 1.8], [0.85, 0.35, 1.8],
+    // フロントバンパー先端
+    [-0.95, 0.15, -2.4], [0.95, 0.15, -2.4],
+    // リアバンパー
+    [-0.95, 0.15, 2.2], [0.95, 0.15, 2.2],
+    // リアスポイラー
+    [-0.8, 0.7, 1.9], [0.8, 0.7, 1.9], [-0.85, 0.65, 2.1], [0.85, 0.65, 2.1],
+  ];
+
+  // エッジ定義（頂点インデックスのペア）
+  const carEdges = [
+    // 底面
+    [0,1],[1,2],[2,3],[3,4],[4,5],[5,0],
+    // ボンネット
+    [6,7],[7,8],[8,9],[9,6],
+    // ボンネット→底面接続
+    [0,6],[1,7],[6,18],[7,19],[18,19],
+    // ウィンドシールド
+    [9,10],[8,11],[10,11],
+    // ルーフ
+    [10,12],[11,13],[12,13],
+    // リアウィンドウ
+    [12,14],[13,15],[14,15],
+    // リアエンド
+    [14,16],[15,17],[16,17],
+    // リア→底面
+    [4,16],[3,17],[16,20],[17,21],[20,21],[4,20],[3,21],
+    // サイド（左）
+    [0,6],[5,9],[9,10],[10,12],[12,14],[14,16],[16,4],
+    // サイド（右）
+    [1,7],[2,8],[8,11],[11,13],[13,15],[15,17],[17,3],
+    // フロントバンパー
+    [18,0],[19,1],[18,19],
+    // スポイラー
+    [22,23],[24,25],[22,24],[23,25],[16,22],[17,23],
+  ];
+
+  // 3D→2D投影
+  function project3D(x, y, z, camDist) {
+    const scale = camDist / (camDist + z);
+    return { x: x * scale, y: -y * scale, s: scale };
+  }
+
+  // 回転行列
+  function rotateY(v, angle) {
+    const c=Math.cos(angle), s=Math.sin(angle);
+    return [v[0]*c+v[2]*s, v[1], -v[0]*s+v[2]*c];
+  }
+  function rotateX(v, angle) {
+    const c=Math.cos(angle), s=Math.sin(angle);
+    return [v[0], v[1]*c-v[2]*s, v[1]*s+v[2]*c];
+  }
+
+  function drawCar1(t) {
+    const cx = CW/2, cy = CH*0.5;
+
+    // アニメーション：コーナリング＋奥→手前
+    const phase = t * 0.3;
+    const rotY = Math.sin(phase) * 0.8;       // Y軸回転（コーナリング感）
+    const rotX = -0.15 + Math.sin(phase*0.7) * 0.12; // X軸回転（見下ろし角度変化）
+    const zOffset = Math.sin(phase * 0.5) * 2.5; // 奥行き移動
+    const camDist = 6.0;
+    const scale = Math.min(CW, CH) * 0.18;
+
+    ctx.save();
+    ctx.translate(cx, cy);
+
+    // 全頂点を変換
+    const projected = carVerts.map(v => {
+      let rv = [v[0], v[1], v[2] + zOffset];
+      rv = rotateY(rv, rotY);
+      rv = rotateX(rv, rotX);
+      const p = project3D(rv[0], rv[1], rv[2], camDist);
+      return { x: p.x * scale, y: p.y * scale, s: p.s };
+    });
+
+    // エッジ描画
+    ctx.shadowColor = '#4af'; ctx.shadowBlur = 8;
+    carEdges.forEach(([i, j]) => {
+      const a = projected[i], b = projected[j];
+      const avgS = (a.s + b.s) / 2;
+      const alpha = Math.max(0.2, Math.min(1, avgS * 0.8));
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = `hsl(210, 80%, ${45 + avgS*20}%)`;
+      ctx.lineWidth = 0.8 + avgS * 1.2;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    });
+
+    // 頂点にグロー
+    ctx.globalAlpha = 0.6;
+    projected.forEach(p => {
+      ctx.fillStyle = '#8cf';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 1.5*p.s, 0, Math.PI*2); ctx.fill();
+    });
+
+    ctx.globalAlpha = 1;
+    ctx.restore();
+
+    // ラベル
+    ctx.shadowBlur = 0; ctx.fillStyle = '#2a5a7a'; ctx.font = '10px monospace';
+    ctx.fillText('SPORTS CAR - WIREFRAME 3D', 8, CH-10);
+  }
+  // =============================================
+  //  CAR 2 — 写真アニメーション（拡大縮小＋ランダム移動）
+  // =============================================
+  const car2Img = new Image();
+  car2Img.src = '/static/car2.png';
+  let car2Loaded = false;
+  car2Img.onload = () => { car2Loaded = true; };
+
+  // 飛行パス
+  let c2State = 'idle', c2Path = [], c2u = 0, c2Speed = 0.002, c2IdleTimer = 0;
+  let c2ScaleBase = 1.0, c2ScaleAmp = 0.4;
+
+  const CAR2_PATTERNS = [
+    { enter:()=>({x:-120,y:CH*0.5}), exit:()=>({x:CW+120,y:CH*0.3}), mid:()=>[{x:CW*0.2,y:CH*0.6},{x:CW*0.5,y:CH*0.3},{x:CW*0.8,y:CH*0.5}], scaleStart:0.3, scaleEnd:1.2 },
+    { enter:()=>({x:CW+120,y:CH*0.3}), exit:()=>({x:-120,y:CH*0.7}), mid:()=>[{x:CW*0.8,y:CH*0.2},{x:CW*0.5,y:CH*0.5},{x:CW*0.2,y:CH*0.4}], scaleStart:1.0, scaleEnd:0.4 },
+    { enter:()=>({x:CW*0.5,y:-100}), exit:()=>({x:CW*0.5,y:CH+100}), mid:()=>[{x:CW*0.3,y:CH*0.2},{x:CW*0.7,y:CH*0.5},{x:CW*0.4,y:CH*0.8}], scaleStart:0.2, scaleEnd:1.4 },
+    { enter:()=>({x:-100,y:-80}), exit:()=>({x:CW+100,y:CH+80}), mid:()=>[{x:CW*0.2,y:CH*0.2},{x:CW*0.6,y:CH*0.4},{x:CW*0.8,y:CH*0.7}], scaleStart:0.5, scaleEnd:1.0 },
+    { enter:()=>({x:CW+100,y:CH+80}), exit:()=>({x:-100,y:-80}), mid:()=>[{x:CW*0.7,y:CH*0.8},{x:CW*0.4,y:CH*0.5},{x:CW*0.2,y:CH*0.2}], scaleStart:1.3, scaleEnd:0.3 },
+    { enter:()=>({x:CW*0.5,y:CH+100}), exit:()=>({x:CW*0.5,y:-100}), mid:()=>[{x:CW*0.6,y:CH*0.7},{x:CW*0.3,y:CH*0.4},{x:CW*0.7,y:CH*0.2}], scaleStart:1.2, scaleEnd:0.3 },
+  ];
+
+  function startCar2Flight() {
+    const pat = CAR2_PATTERNS[Math.floor(Math.random()*CAR2_PATTERNS.length)];
+    c2Path = [pat.enter(), ...pat.mid(), pat.exit()];
+    c2u = 0;
+    c2Speed = 0.0015 + Math.random()*0.002;
+    c2ScaleBase = pat.scaleStart;
+    c2ScaleAmp = pat.scaleEnd - pat.scaleStart;
+    c2State = 'flying';
+  }
+
+  function drawCar2(t) {
+    if (!car2Loaded) {
+      ctx.fillStyle = '#7af'; ctx.font = '14px sans-serif';
+      ctx.fillText('画像読み込み中...', CW/2-50, CH/2);
+      return;
+    }
+
+    if (c2State === 'idle') {
+      c2IdleTimer++;
+      if (c2IdleTimer > 30) { c2IdleTimer = 0; startCar2Flight(); startCar2Sound(); }
+      // 待機中は中央に小さく表示
+      const sz = 80;
+      const ratio = car2Img.width / car2Img.height;
+      const dw = sz * ratio, dh = sz;
+      ctx.globalAlpha = 0.5;
+      ctx.drawImage(car2Img, CW/2-dw/2, CH/2-dh/2, dw, dh);
+      ctx.globalAlpha = 1;
+      return;
+    }
+
+    c2u += c2Speed;
+    if (c2u >= 1) { c2State = 'idle'; c2IdleTimer = 0; stopCar2Sound(); return; }
+
+    const pos = catmullRom(c2Path, c2u);
+    const currentScale = c2ScaleBase + c2ScaleAmp * c2u;
+    // フェードイン/アウト
+    const fade = c2u < 0.08 ? c2u/0.08 : c2u > 0.92 ? (1-c2u)/0.08 : 1;
+
+    const baseH = 140 * currentScale;
+    const ratio = car2Img.width / car2Img.height;
+    const dw = baseH * ratio;
+    const dh = baseH;
+
+    // 微妙な回転
+    const rot = Math.sin(c2u * Math.PI * 2) * 0.08;
+
+    ctx.save();
+    ctx.globalAlpha = fade;
+    ctx.translate(pos.x, pos.y);
+    ctx.rotate(rot);
+    ctx.drawImage(car2Img, -dw/2, -dh/2, dw, dh);
+    ctx.restore();
+    ctx.globalAlpha = 1;
+
+    // ラベル
+    ctx.shadowBlur = 0; ctx.fillStyle = '#2a5a7a'; ctx.font = '10px monospace';
+    ctx.fillText('MR-S PHOTO ANIMATION', 8, CH-10);
+  }
+  // =============================================
+  //  Main loop
+  // =============================================
+  function draw() {
+    if (arActive) {
+      ctx.clearRect(0,0,CW,CH);
+    } else {
+      const grad = ctx.createLinearGradient(0,0,0,CH);
+      grad.addColorStop(0,'#050510');
+      grad.addColorStop(1,'#0a0a20');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0,0,CW,CH);
+    }
+
+    if      (scene==='bird')  drawBird(t);
+    else if (scene==='bird2') drawBird2(t);
+    else if (scene==='car')   drawCar1(t);
+    else if (scene==='car2')  drawCar2(t);
+
+    t += 0.016;
+    requestAnimationFrame(draw);
+  }
+  draw();
+
+  // =============================================
+  //  UI
+  // =============================================
+  function toggleQR() {
+    const p = document.getElementById('qrPanel');
+    p.style.display = p.style.display==='none'||!p.style.display ? 'block' : 'none';
+  }
+  </script>
+</body>
+</html>
